@@ -22,7 +22,7 @@ def crypt(data, decrypt=False):
     fn=c.windll.crypt32.CryptUnprotectData if decrypt else c.windll.crypt32.CryptProtectData
     fn.argtypes=[c.POINTER(Blob),c.c_void_p,c.c_void_p,c.c_void_p,c.c_void_p,w.DWORD,c.POINTER(Blob)]
     fn.restype=w.BOOL
-    if not fn(c.byref(src),None,None,None,None,1,c.byref(dst)): raise OSError('DPAPI: nie można przetworzyć tokenu')
+    if not fn(c.byref(src),None,None,None,None,1,c.byref(dst)): raise OSError('DPAPI: unable to process token')
     try: return c.string_at(dst.data,dst.size)
     finally:
         c.windll.kernel32.LocalFree.argtypes=[c.c_void_p]; c.windll.kernel32.LocalFree(dst.data)
@@ -49,12 +49,12 @@ def request(path, token, fields=None, photo=None):
     except urllib.error.HTTPError as e:
         try: code=json.loads(e.read()).get('error',{}).get('code','?')
         except Exception: code='?'
-        raise RuntimeError('Meta HTTP '+str(e.code)+', kod '+str(code)) from None
+        raise RuntimeError('Meta HTTP '+str(e.code)+', code '+str(code)) from None
 
 def links(c):
     for key in ('youtube','twitch'):
         if c['mode'] in (key,'both') and not c.get(key,'').strip():
-            raise RuntimeError('Uzupełnij adres kanału: '+key)
+            raise RuntimeError('Enter the channel URL: '+key)
     return '\n'.join(x for x in [('🔴 YouTube: '+c['youtube']) if c['mode'] in ('youtube','both') else '', ('🟣 Twitch: '+c['twitch']) if c['mode'] in ('twitch','both') else ''] if x)
 
 def worker(c,test):
@@ -66,37 +66,37 @@ def worker(c,test):
             except (urllib.error.URLError, TimeoutError, OSError):
                 if attempt==2: raise
                 time.sleep(2**attempt)
-        if me.get('id')!=c['page_id']: raise RuntimeError('Token nie pasuje do ID fanpage’a')
-        if c.get('verify_only'): results.put((True,'Połączono: '+me.get('name',''),False,None)); return
+        if me.get('id')!=c['page_id']: raise RuntimeError('Token does not match the Facebook Page ID')
+        if c.get('verify_only'): results.put((True,'Connected: '+me.get('name',''),False,None)); return
         if c.get('end_post'):
             post=c['end_post']; minutes=max(0,int((c['ended']-post['start'])/60))
-            duration=f'{minutes//60} godz. {minutes%60} min' if minutes>=60 else f'{minutes} min'
-            request(post['id'],token,{'message':post['message']+'\n\n⚫ Transmisja zakończona. Czas trwania: '+duration+'.'})
+            duration=f'{minutes//60} hr {minutes%60} min' if minutes>=60 else f'{minutes} min'
+            request(post['id'],token,{'message':post['message']+'\n\n⚫ Stream ended. Duration: '+duration+'.'})
             record({'time':time.time(),'test':False,'status':'ended','post_id':post['id']})
-            results.put((True,'Zaktualizowano zakończoną transmisję.',False,None)); return
+            results.put((True,'Updated the ended stream post.',False,None)); return
         if not test:
             if any(not x.get('test') and x.get('session')==c.get('session') and x.get('status') in ('pending','ok','unknown') for x in history()):
-                results.put((True,'Pominięto: ta sesja została już obsłużona.',False,None)); return
-        msg=c['message'].replace('{stream_url}',links(c)).replace('{platform}',{'both':'YouTube i Twitch','youtube':'YouTube','twitch':'Twitch'}[c['mode']])
+                results.put((True,'Skipped: this stream session has already been processed.',False,None)); return
+        msg=c['message'].replace('{stream_url}',links(c)).replace('{platform}',{'both':'YouTube and Twitch','youtube':'YouTube','twitch':'Twitch'}[c['mode']])
         if '{stream_url}' not in c['message']: msg+='\n\n'+links(c)
-        msg=msg.replace('{title}',c.get('title') or 'Transmisja na żywo').replace('{game}',c.get('game') or 'Gaming').replace('{scene}',c.get('scene') or '')
+        msg=msg.replace('{title}',c.get('title') or 'Live stream').replace('{game}',c.get('game') or 'Gaming').replace('{scene}',c.get('scene') or '')
         if test: msg='[TEST OBS Stream Notify]\n'+msg
         photo=c['photo']
-        if photo and (not Path(photo).is_file() or Path(photo).stat().st_size>10*1024*1024): raise RuntimeError('Grafika nie istnieje lub przekracza 10 MB')
+        if photo and (not Path(photo).is_file() or Path(photo).stat().st_size>10*1024*1024): raise RuntimeError('Image does not exist or exceeds 10 MB')
         row={'time':time.time(),'test':test,'status':'pending','session':c.get('session')}; record(row)
         try:
             r=request(c['page_id']+('/photos' if photo else '/feed'),token,{'message':msg},photo)
         except Exception:
             record(dict(row,status='unknown')); raise
         pid=r.get('post_id') or (r.get('id') if not photo else None)
-        if not (pid or r.get('id')): raise RuntimeError('Meta nie zwróciła identyfikatora publikacji; sprawdź fanpage.')
+        if not (pid or r.get('id')): raise RuntimeError('Meta did not return a post ID; check your Facebook Page.')
         record(dict(row,status='ok',post_id=pid or r.get('id')))
         post={'id':pid or r.get('id'),'message':msg,'start':c.get('start',time.time()),'session':c.get('session'),'page_id':c['page_id'],'edit_end':c.get('edit_end',False)} if (pid or r.get('id')) else None
         if post:
             post['editable']=bool(pid)
-        results.put((True,'Opublikowano: '+str(pid or r.get('id')),True,post))
+        results.put((True,'Published: '+str(pid or r.get('id')),True,post))
     except Exception as e:
-        results.put((False,str(e) if isinstance(e,RuntimeError) else type(e).__name__+' – sprawdź konfigurację i połączenie',False,None))
+        results.put((False,str(e) if isinstance(e,RuntimeError) else type(e).__name__+' – check your configuration and connection',False,None))
 
 def resolved_config():
     c=dict(cfg)
@@ -109,7 +109,7 @@ def resolved_config():
                 name=(obs.obs_data_get_string(data,'service')+' '+obs.obs_data_get_string(data,'server')).lower()
                 if 'twitch' in name: c['mode']='twitch'
                 elif 'youtube' in name or 'rtmp.youtube' in name: c['mode']='youtube'
-            if c['mode']=='auto': raise RuntimeError('Nie rozpoznano platformy. Wybierz ją ręcznie.')
+            if c['mode']=='auto': raise RuntimeError('Could not detect the platform. Select it manually.')
         scene=obs.obs_frontend_get_current_scene()
         c['scene']=obs.obs_source_get_name(scene) if scene else ''
     finally:
@@ -119,7 +119,7 @@ def resolved_config():
 
 def launch(test=False,verify=False,end=None,session=None):
     global busy,job_kind,running_session
-    if busy: print('[Stream Notify] Trwa poprzednie zadanie.'); return False
+    if busy: print('[Stream Notify] A previous task is still running.'); return False
     try: c=dict(cfg) if verify or end else resolved_config()
     except Exception as e: print('[Stream Notify] '+str(e)); return False
     c['verify_only']=verify
@@ -129,7 +129,7 @@ def launch(test=False,verify=False,end=None,session=None):
         session=session or current_session
         if not session: return False
         c['session'],c['start']=session
-    if not c.get('page_id','').isdigit() or not TOKEN.exists(): print('[Stream Notify] Ustaw ID strony i zapisz token.'); return False
+    if not c.get('page_id','').isdigit() or not TOKEN.exists(): print('[Stream Notify] Set the Page ID and save the token.'); return False
     busy=True; job_kind='end' if end else 'verify' if verify else 'test' if test else 'live'
     running_session=c.get('session')
     threading.Thread(target=worker,args=(c,test),daemon=True).start(); return True
@@ -140,7 +140,7 @@ def start_session():
     active=True; current_session=(uuid.uuid4().hex,time.time()); live_post=None
     if cfg.get('enabled'):
         waiting.append(current_session)
-        print('[Stream Notify] Wykryto start transmisji. Dodano powiadomienie do kolejki.')
+        print('[Stream Notify] Stream started. Announcement queued.')
 
 def stop_session():
     global active,current_session,live_post,last_stop
@@ -180,7 +180,7 @@ def tick():
         session=waiting.pop(0)
         if not launch(session=session):
             endings.pop(session[0],None)
-            print('[Stream Notify] Publikacja nie wystartowała. Sprawdź ustawienia i dziennik.')
+            print('[Stream Notify] Publication did not start. Check settings and the script log.')
 
 def event(e):
     if e==obs.OBS_FRONTEND_EVENT_STREAMING_STARTED: start_session()
@@ -190,13 +190,13 @@ def open_fanpage():
     try:
         if not cfg.get('page_id','').isdigit(): raise RuntimeError('page ID')
         if not webbrowser.open('https://www.facebook.com/'+cfg['page_id']): raise RuntimeError('browser')
-        print('[Stream Notify] Otwarto fanpage do weryfikacji publikacji.')
+        print('[Stream Notify] Opened the Facebook Page to verify publication.')
     except Exception:
-        print('[Stream Notify] Nie udało się otworzyć fanpage’a. Publikacja pozostaje zapisana.')
+        print('[Stream Notify] Could not open the Facebook Page. The publication remains recorded.')
 
-def script_description(): return 'OBS Stream Notify 1.3.3 | Lukasek5151\nAutomatyczna publikacja i otwieranie fanpage’a po udanej publikacji.\nUstawienia konta znajdziesz w ustawieniach zaawansowanych.'
+def script_description(): return 'OBS Stream Notify 1.3.4 | Lukasek5151\nAutomatically publishes stream announcements and opens your Facebook Page on success.\nAccount configuration is available in advanced settings.'
 def script_defaults(s):
-    for k,v in {'youtube':YT,'twitch':TW,'mode':'both','page_id':'','title':'','game':'','message':'🔴 JESTEM NA ŻYWO!\nWbijajcie na transmisję! 🎮\n\n{stream_url}'}.items(): obs.obs_data_set_default_string(s,k,v)
+    for k,v in {'youtube':YT,'twitch':TW,'mode':'both','page_id':'','title':'','game':'','message':'🔴 I AM LIVE!\nCome join the stream! 🎮\n\n{stream_url}'}.items(): obs.obs_data_set_default_string(s,k,v)
     obs.obs_data_set_default_bool(s,'advanced',False)
 
 def script_update(s):
@@ -207,16 +207,16 @@ def script_update(s):
 
 def token_status():
     try:
-        if not TOKEN.exists(): return 'Brak zapisanego tokenu'
-        if not crypt(TOKEN.read_bytes(),True).decode().strip(): return 'Zapisany token jest pusty'
-        return 'Token zapisany lokalnie (DPAPI)'
-    except Exception: return 'Nie można odczytać zapisanego tokenu'
+        if not TOKEN.exists(): return 'No saved token'
+        if not crypt(TOKEN.read_bytes(),True).decode().strip(): return 'Saved token is empty'
+        return 'Token saved locally (DPAPI)'
+    except Exception: return 'Unable to read the saved token'
 
 def save_token_btn(p,x):
     if settings_ref is None: return False
     token=obs.obs_data_get_string(settings_ref,'token').strip()
     if not token:
-        print('[Stream Notify] '+token_status()+'. Puste pole nie usuwa zapisanego tokenu.')
+        print('[Stream Notify] '+token_status()+'. An empty field does not delete the saved token.')
         return True
     tmp=TOKEN.with_suffix('.tmp')
     try:
@@ -225,9 +225,9 @@ def save_token_btn(p,x):
         if crypt(tmp.read_bytes(),True).decode()!=token: raise RuntimeError('DPAPI')
         os.replace(tmp,TOKEN)
         obs.obs_data_set_string(settings_ref,'token','')
-        print('[Stream Notify] Token zapisany i odczytany poprawnie. Nie trzeba wpisywać ponownie.')
+        print('[Stream Notify] Token saved and verified. No need to enter it again.')
     except Exception:
-        print('[Stream Notify] Błąd zapisu tokenu. Poprzedni zapis pozostaje bez zmian.')
+        print('[Stream Notify] Token save failed. Previous saved token remains unchanged.')
     finally:
         try: tmp.unlink(missing_ok=True)
         except OSError: pass
@@ -238,16 +238,16 @@ def script_save(s):
         obs.obs_data_unset_user_value(s,key)
     # Never persist plaintext credentials in OBS script settings.
     if obs.obs_data_get_string(s,'token').strip():
-        print('[Stream Notify] Niezapisane pole tokenu wyczyszczono. Użyj przycisku Zapisz token strony.')
+        print('[Stream Notify] Unsaved token field cleared. Use the Save token button.')
     obs.obs_data_set_string(s,'token','')
 
 def clear_photo_btn(p,x):
     if settings_ref is None:
-        print('[Stream Notify] Nie można odczytać ustawień skryptu.')
+        print('[Stream Notify] Unable to read script settings.')
         return False
     obs.obs_data_set_string(settings_ref,'photo','')
     cfg['photo']=''
-    print('[Stream Notify] Usunięto grafikę z ustawień. Następne posty będą bez grafiki.')
+    print('[Stream Notify] Image removed from settings. Future posts will not include an image.')
     return True
 
 def test_btn(p,x): launch(True); return False
@@ -257,7 +257,7 @@ def post_btn(p,x):
     try:
         row=next(r for r in reversed(history()) if r.get('status')=='ok' and r.get('post_id') and not r.get('test'))
         webbrowser.open('https://www.facebook.com/'+urllib.parse.quote(str(row['post_id']),safe=''))
-    except StopIteration: print('[Stream Notify] Brak wcześniejszej publikacji live.')
+    except StopIteration: print('[Stream Notify] No previous live announcement.')
     return False
 
 def hist_btn(p,x): ROOT.mkdir(parents=True,exist_ok=True); os.startfile(str(ROOT)); return False
@@ -275,23 +275,23 @@ def advanced_changed(p, prop, settings):
 
 def script_properties():
     p=obs.obs_properties_create()
-    obs.obs_properties_add_bool(p,'enabled','Automatyczne powiadomienia o streamie')
-    m=obs.obs_properties_add_list(p,'mode','Gdzie streamujesz?',obs.OBS_COMBO_TYPE_LIST,obs.OBS_COMBO_FORMAT_STRING)
-    for label,val in [('Automatycznie (główne wyjście OBS)','auto'),('YouTube i Twitch','both'),('YouTube','youtube'),('Twitch','twitch')]: obs.obs_property_list_add_string(m,label,val)
-    obs.obs_properties_add_text(p,'message','Treść posta',obs.OBS_TEXT_MULTILINE)
-    obs.obs_properties_add_path(p,'photo','Grafika (opcjonalna)',obs.OBS_PATH_FILE,'Obrazy (*.png *.jpg *.jpeg)',None)
-    obs.obs_properties_add_button(p,'clear_photo','Usuń grafikę',clear_photo_btn)
-    obs.obs_properties_add_button(p,'test','Opublikuj post testowy',test_btn)
-    obs.obs_properties_add_button(p,'open_fanpage','Otwórz fanpage',fanpage_btn)
-    adv=obs.obs_properties_add_bool(p,'advanced','Pokaż ustawienia zaawansowane')
+    obs.obs_properties_add_bool(p,'enabled','Automatic stream announcements')
+    m=obs.obs_properties_add_list(p,'mode','Where are you streaming?',obs.OBS_COMBO_TYPE_LIST,obs.OBS_COMBO_FORMAT_STRING)
+    for label,val in [('Automatic (primary OBS output)','auto'),('YouTube and Twitch','both'),('YouTube','youtube'),('Twitch','twitch')]: obs.obs_property_list_add_string(m,label,val)
+    obs.obs_properties_add_text(p,'message','Post message',obs.OBS_TEXT_MULTILINE)
+    obs.obs_properties_add_path(p,'photo','Image (optional)',obs.OBS_PATH_FILE,'Images (*.png *.jpg *.jpeg)',None)
+    obs.obs_properties_add_button(p,'clear_photo','Remove image',clear_photo_btn)
+    obs.obs_properties_add_button(p,'test','Publish test post',test_btn)
+    obs.obs_properties_add_button(p,'open_fanpage','Open Facebook Page',fanpage_btn)
+    adv=obs.obs_properties_add_bool(p,'advanced','Show advanced settings')
     obs.obs_property_set_modified_callback(adv,advanced_changed)
-    for k,label in [('youtube','Adres YouTube'),('twitch','Adres Twitch'),('page_id','ID fanpage’a')]: obs.obs_properties_add_text(p,k,label,obs.OBS_TEXT_DEFAULT)
-    obs.obs_properties_add_text(p,'token','Nowy token strony (tylko przy zmianie)',obs.OBS_TEXT_PASSWORD)
-    obs.obs_properties_add_button(p,'save_token','Zapisz token — '+token_status(),save_token_btn)
-    obs.obs_properties_add_text(p,'title','Tytuł transmisji (ręcznie)',obs.OBS_TEXT_DEFAULT)
-    obs.obs_properties_add_text(p,'game','Gra (ręcznie)',obs.OBS_TEXT_DEFAULT)
-    obs.obs_properties_add_bool(p,'edit_end','Edytuj post po zakończeniu transmisji')
-    for k,label,fn in [('verify','Sprawdź połączenie (bez publikacji)',verify_btn),('post','Otwórz ostatni post live',post_btn),('history','Otwórz historię',hist_btn)]: obs.obs_properties_add_button(p,k,label,fn)
+    for k,label in [('youtube','YouTube URL'),('twitch','Twitch URL'),('page_id','Facebook Page ID')]: obs.obs_properties_add_text(p,k,label,obs.OBS_TEXT_DEFAULT)
+    obs.obs_properties_add_text(p,'token','New Page token (only when changing)',obs.OBS_TEXT_PASSWORD)
+    obs.obs_properties_add_button(p,'save_token','Save token — '+token_status(),save_token_btn)
+    obs.obs_properties_add_text(p,'title','Stream title (manual)',obs.OBS_TEXT_DEFAULT)
+    obs.obs_properties_add_text(p,'game','Game (manual)',obs.OBS_TEXT_DEFAULT)
+    obs.obs_properties_add_bool(p,'edit_end','Update post when stream ends')
+    for k,label,fn in [('verify','Verify connection (no publication)',verify_btn),('post','Open latest live post',post_btn),('history','Open publication history',hist_btn)]: obs.obs_properties_add_button(p,k,label,fn)
     advanced_visibility(p,settings_ref is not None and obs.obs_data_get_bool(settings_ref,'advanced'))
     return p
 
